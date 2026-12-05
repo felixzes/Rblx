@@ -1,0 +1,1736 @@
+--[[
+    Devil's Blade — 8 SWORD + SNAKE + SHAPE + PLACE EDITION
+    Base: 500-point sword shape, 8 simultaneous swords, Move All, individual drag — unchanged.
+    Modes (title bar): ⚔ Sword  🐍 Snake  🔷 Shape  📍 Place
+
+    Snake Mode: ONE chain of ALL eligible loose parts trails a single head.
+         Stud Gap sets the REAL distance (in studs) between each segment,
+         measured along the head's travel path, not a frame delay.
+         Move the head with your thumb — tap anywhere to send it there,
+         or grab the green head dot and drag. No joystick.
+
+    Shape Mode: every eligible loose part is spread across one big generated
+         shape (Sphere/Cube/Ring/Spiral/Wall/Star), adjustable size, optional
+         position lock so it stays put while you walk away.
+
+    Place Mode: tap anywhere in the 3D world (raycast onto real geometry) to
+         drop up to 8 independent static points. Each one pulls in its own
+         share of loose parts into the same sword-shape and just sits there —
+         it never follows you. Drag an existing point's dot to move it, or
+         press Delete on its row to free the slot and place a new one later.
+]]
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local SoundService     = game:GetService("SoundService")
+local StarterGui       = game:GetService("StarterGui")
+local Workspace        = game:GetService("Workspace")
+local LocalPlayer      = Players.LocalPlayer
+
+local character        = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+local humanoid         = character:WaitForChild("Humanoid")
+
+-- ─── Network ──────────────────────────────────────────────────────────────────
+if not getgenv().Network then
+    getgenv().Network = { BaseParts={}, Velocity=Vector3.new(14.46,14.46,14.46) }
+    local N = getgenv().Network
+    N.RetainPart = function(p)
+        if typeof(p)=="Instance" and p:IsA("BasePart") and p:IsDescendantOf(Workspace) then
+            if not table.find(N.BaseParts,p) then
+                table.insert(N.BaseParts,p)
+                p.CustomPhysicalProperties = PhysicalProperties.new(0,0,0,0,0)
+                p.CanCollide = false
+            end
+        end
+    end
+    LocalPlayer.ReplicationFocus = Workspace
+    RunService.Heartbeat:Connect(function()
+        pcall(function()
+            sethiddenproperty(LocalPlayer,"SimulationRadius",100000)
+            sethiddenproperty(LocalPlayer,"MaxSimulationRadius",100000)
+        end)
+        for _,p in pairs(N.BaseParts) do
+            if p:IsDescendantOf(Workspace) and p.Parent then
+                p.Velocity = N.Velocity
+            end
+        end
+    end)
+end
+
+local function playSound(id)
+    local s=Instance.new("Sound")
+    s.SoundId="rbxassetid://"..id; s.Parent=SoundService; s:Play()
+    s.Ended:Connect(function() s:Destroy() end)
+end
+playSound("2865227271")
+
+local SWORD_LABELS={"①","②","③","④","⑤","⑥","⑦","⑧"}
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── 500-POINT ADVANCED TARGET TABLE (unchanged from source) ─────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+local TARGETS = {}
+local PHI = (1+math.sqrt(5))/2
+
+local function ring(i,n,r,flatZ)
+    local a=2*math.pi*(i-1)/n
+    return r*math.cos(a), r*math.sin(a)*(flatZ or 1)
+end
+local function sunflower(i,n,R,flatZ)
+    local r=R*math.sqrt(i/n)
+    local a=2*math.pi*i/(PHI*PHI)
+    return r*math.cos(a), r*math.sin(a)*(flatZ or 1)
+end
+local function bez3(t,p0,p1,p2,p3)
+    local u=1-t
+    return u^3*p0+3*u^2*t*p1+3*u*t^2*p2+t^3*p3
+end
+local function jit(i,salt)
+    return ((i*1619+salt*1013)%1000)/500-1
+end
+
+for i=1,24 do local x,z=ring(i,24,10.5,0.30); table.insert(TARGETS,{x=x,y=-57+(i%4)*0.6,z=z}) end
+for i=1,18 do local x,z=ring(i,18,7.0,0.30); table.insert(TARGETS,{x=x,y=-56+(i%3)*0.7,z=z}) end
+for i=1,20 do local x,z=sunflower(i,20,6.2,0.28); table.insert(TARGETS,{x=x,y=-55.5+(i%4)*0.5,z=z}) end
+for i=1,8 do local x,z=sunflower(i,8,2.8,0.18); table.insert(TARGETS,{x=x,y=-55+i*0.1,z=z}) end
+for i=1,32 do
+    local lt=(i-1)/31; local y=-50+lt*8
+    local rp=math.sin(lt*math.pi*5); local r=2.4+rp*0.9
+    local a=2*math.pi*i/PHI
+    table.insert(TARGETS,{x=r*math.cos(a),y=y,z=r*math.sin(a)*0.42})
+end
+for i=1,16 do
+    local lt=(i-1)/15
+    table.insert(TARGETS,{x=-11+lt*22,y=-40+(i%3)*0.7,z=jit(i,1)*1.6})
+end
+for i=1,22 do
+    local t=(i-1)/21; local thick=(1-t)*3.8+0.5
+    table.insert(TARGETS,{x=bez3(t,-11,-20,-25,-24)+jit(i,3)*thick*0.4,
+        y=bez3(t,-40,-39,-37,-34),z=jit(i,2)*thick*0.5})
+end
+for i=1,22 do
+    local t=(i-1)/21; local thick=(1-t)*3.8+0.5
+    table.insert(TARGETS,{x=bez3(t,11,20,25,24)+jit(i,5)*thick*0.4,
+        y=bez3(t,-40,-39,-37,-34),z=jit(i,4)*thick*0.5})
+end
+for i=1,8 do
+    local a=2*math.pi*(i-1)/8
+    table.insert(TARGETS,{x=-24+math.cos(a)*2.8,y=-34+math.sin(a)*2.2,z=jit(i,6)*0.9})
+end
+for i=1,8 do
+    local a=2*math.pi*(i-1)/8
+    table.insert(TARGETS,{x=24+math.cos(a)*2.8,y=-34+math.sin(a)*2.2,z=jit(i,7)*0.9})
+end
+for i=1,10 do
+    local lt=(i-1)/9; local thick=(1-lt)*2.8+0.3
+    table.insert(TARGETS,{x=bez3(lt,-9,-14,-16,-13),
+        y=bez3(lt,-40,-43,-47,-49),z=jit(i,8)*thick*0.4})
+end
+for i=1,10 do
+    local lt=(i-1)/9; local thick=(1-lt)*2.8+0.3
+    table.insert(TARGETS,{x=bez3(lt,9,14,16,13),
+        y=bez3(lt,-40,-43,-47,-49),z=jit(i,9)*thick*0.4})
+end
+for i=1,4 do local lt=(i-1)/3; table.insert(TARGETS,{x=-3.6,y=-38-lt*6,z=jit(i,10)*0.3}) end
+for i=1,4 do local lt=(i-1)/3; table.insert(TARGETS,{x=3.6, y=-38-lt*6,z=jit(i,11)*0.3}) end
+
+local BLADE_ROOT_Y=-14; local BLADE_TIP_Y=60
+local BLADE_MAX_HW=13.5; local BLADE_MAX_HD=2.2
+local function bladeProfile(y)
+    if y<=BLADE_ROOT_Y then return BLADE_MAX_HW,BLADE_MAX_HD end
+    if y>=BLADE_TIP_Y  then return 0,0 end
+    local bodyEnd=54
+    if y<=bodyEnd then
+        local t=(y-BLADE_ROOT_Y)/(bodyEnd-BLADE_ROOT_Y)
+        return math.max(0,BLADE_MAX_HW*(1-t^1.6)), math.max(0,BLADE_MAX_HD*(1-t^1.3))
+    end
+    local t=(y-bodyEnd)/(BLADE_TIP_Y-bodyEnd)
+    return BLADE_MAX_HW*(1-t)*0.08, BLADE_MAX_HD*(1-t)*0.18
+end
+
+for i=1,16 do
+    local lt=(i-1)/15; local y=-22+lt*8; local hw,hd=bladeProfile(y)
+    local a=2*math.pi*i/PHI; local r=math.sqrt((i-0.5)/16)
+    table.insert(TARGETS,{x=r*hw*math.cos(a),y=y,z=r*hd*math.sin(a)})
+end
+for i=1,8 do
+    local a=2*math.pi*(i-1)/8; local hw,hd=bladeProfile(-14)
+    table.insert(TARGETS,{x=hw*math.cos(a),y=-14+(i%3)*0.4,z=hd*math.sin(a)})
+end
+for i=1,64 do
+    local lt=(i-1)/63; local y=-14+lt*42; local hw,hd=bladeProfile(y)
+    local mode=i%10; local x,z
+    if mode<4 then
+        local side=(i%2==0)and 1 or -1
+        x=side*(hw*0.93+jit(i,12)*0.9); z=jit(i,13)*hd*0.45
+    elseif mode<7 then
+        x=jit(i,14)*hw*0.80
+        z=(i%2==0 and 1 or -1)*(hd*0.88+jit(i,15)*0.15)
+    elseif mode<9 then
+        local a=2*math.pi*i/PHI; local r=math.sqrt(((i-1)%16+0.5)/16)
+        x=r*hw*math.cos(a); z=r*hd*math.sin(a)
+    else x=jit(i,16)*hw*0.18; z=jit(i,17)*0.20 end
+    table.insert(TARGETS,{x=x,y=y,z=z})
+end
+for i=1,14 do
+    local lt=(i-1)/13; local y=-14+lt*46; local hw=bladeProfile(y)
+    table.insert(TARGETS,{x=jit(i,18)*hw*0.20,y=y,z=jit(i,19)*0.18})
+end
+for i=1,40 do
+    local lt=(i-1)/39; local y=28+lt*16; local hw,hd=bladeProfile(y)
+    local mode=i%8; local x,z
+    if mode<3 then
+        local side=(i%2==0)and 1 or -1
+        x=side*(hw*0.92+jit(i,20)*0.6); z=jit(i,21)*hd*0.4
+    elseif mode<6 then
+        x=jit(i,22)*hw*0.75
+        z=(i%2==0 and 1 or -1)*(hd*0.85+jit(i,23)*0.12)
+    else
+        local a=2*math.pi*i/PHI; local r=math.sqrt(((i-1)%12+0.5)/12)
+        x=r*hw*math.cos(a); z=r*hd*math.sin(a)
+    end
+    table.insert(TARGETS,{x=x,y=y,z=z})
+end
+for i=1,32 do
+    local lt=(i-1)/31; local y=44+lt*10; local hw,hd=bladeProfile(y)
+    if hw<0.05 then hw=0.05 end
+    local mode=i%6; local x,z
+    if mode<2 then
+        local side=(i%2==0)and 1 or -1
+        x=side*(hw*0.94+jit(i,24)*0.4); z=jit(i,25)*hd*0.35
+    elseif mode<4 then
+        x=jit(i,26)*hw*0.70
+        z=(i%2==0 and 1 or -1)*(hd*0.82+jit(i,27)*0.10)
+    else
+        local a=2*math.pi*i/PHI; local r=math.sqrt(((i-1)%8+0.5)/8)
+        x=r*hw*math.cos(a); z=r*hd*math.sin(a)
+    end
+    table.insert(TARGETS,{x=x,y=y,z=z})
+end
+for i=1,14 do
+    local lt=(i-1)/13; local y=44+lt*12; local hw,hd=bladeProfile(y)
+    table.insert(TARGETS,{x=jit(i,28)*hw*0.55,y=y,z=hd*0.70+jit(i,29)*hd*0.25})
+end
+for i=1,16 do
+    local lt=(i-1)/15; local y=54+lt*4; local hw,hd=bladeProfile(y)
+    if hw<0.03 then hw=0.03 end
+    local a=2*math.pi*i/PHI; local r=math.sqrt((i-0.5)/16)
+    table.insert(TARGETS,{x=r*hw*math.cos(a),y=y,z=r*hd*math.sin(a)})
+end
+for i=1,8 do
+    local lt=(i-1)/7; local y=58+lt*2; local hw=0.5*(1-lt)
+    local a=2*math.pi*i/PHI
+    table.insert(TARGETS,{x=hw*math.cos(a),y=y,z=hw*math.sin(a)*0.15})
+end
+
+while #TARGETS<500 do table.insert(TARGETS,{x=0,y=60,z=0}) end
+if #TARGETS>500 then for i=#TARGETS,501,-1 do TARGETS[i]=nil end end
+local function getSlot(i) return TARGETS[((i-1)%500)+1] end
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── SHARED SWORD-STYLE RIG — used by Sword slots AND Place slots ────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+local MAX_SWORDS       = 8
+local BASE_LEFT_STUDS  = 45
+local SWORD_SPREAD     = 4
+local partOwner        = {}
+local partCounter      = 0
+local activeSwordCount = 0
+local swords           = {}
+local placeSlots       = {}
+
+local moveAllEnabled   = false
+local moveAllActive    = false
+local moveAllTouch     = nil
+local moveAllOrigin    = Vector2.new()
+local moveAllDelta     = Vector2.new()
+local moveAllLockedY   = {}
+
+local function isUnderAnyManagedFolder(p)
+    for _,sw in ipairs(swords) do
+        if p:IsDescendantOf(sw.folder) then return true end
+    end
+    for _,ps in ipairs(placeSlots) do
+        if p:IsDescendantOf(ps.folder) then return true end
+    end
+    return false
+end
+
+local function createSword(slotIndex)
+    local sw={}
+    sw.slotIndex=slotIndex; sw.enabled=false
+    sw.fingerActive=false; sw.fingerTouch=nil
+    sw.yaw=0; sw.pitch=0; sw.parts={}
+    sw.centerPos=humanoidRootPart.Position
+
+    sw.folder=Instance.new("Folder",Workspace)
+    sw.anchor=Instance.new("Part",sw.folder)
+    sw.anchor.Anchored=true; sw.anchor.CanCollide=false
+    sw.anchor.Transparency=1; sw.anchor.Size=Vector3.new(1,1,1)
+    sw.anchor.Position=humanoidRootPart.Position
+
+    local TAG_A="SW"..slotIndex.."_Att"
+    local TAG_P="SW"..slotIndex.."_AP"
+    local TAG_T="SW"..slotIndex.."_Torq"
+
+    sw.getFollowPos=function()
+        if not humanoidRootPart then return sw.centerPos end
+        local cf=humanoidRootPart.CFrame
+        local left=-cf.RightVector
+        local dist=BASE_LEFT_STUDS+((slotIndex-1)%MAX_SWORDS)*SWORD_SPREAD
+        return cf.Position+left*dist
+    end
+
+    sw.isEligible=function(p)
+        if not p:IsA("BasePart") then return false end
+        if p.Anchored then return false end
+        if not p:IsDescendantOf(Workspace) then return false end
+        if isUnderAnyManagedFolder(p) then return false end
+        if LocalPlayer.Character and p:IsDescendantOf(LocalPlayer.Character) then return false end
+        local a=p.Parent
+        while a and a~=Workspace do
+            if a:FindFirstChild("Humanoid") or a:FindFirstChild("Head") then return false end
+            a=a.Parent
+        end
+        return true
+    end
+
+    sw.forcePart=function(p)
+        for _,x in next,p:GetChildren() do
+            if x:IsA("BodyAngularVelocity") or x:IsA("BodyForce") or x:IsA("BodyGyro")
+            or x:IsA("BodyPosition") or x:IsA("BodyThrust") or x:IsA("BodyVelocity")
+            or x:IsA("RocketPropulsion") then x:Destroy() end
+        end
+        for _,n in ipairs({TAG_A,TAG_P,TAG_T}) do
+            local c=p:FindFirstChild(n); if c then c:Destroy() end
+        end
+        p.CanCollide=false
+        local att=Instance.new("Attachment",p); att.Name=TAG_A
+        local torq=Instance.new("Torque",p); torq.Name=TAG_T
+        torq.Torque=Vector3.new(1e5,1e5,1e5); torq.Attachment0=att
+        local na=Instance.new("Attachment",sw.anchor)
+        local ap=Instance.new("AlignPosition",p); ap.Name=TAG_P
+        ap.MaxForce=math.huge; ap.MaxVelocity=math.huge
+        ap.Responsiveness=1000; ap.Attachment0=att; ap.Attachment1=na; ap.Parent=p
+    end
+
+    sw.cleanPart=function(p)
+        if not p or not p.Parent then return end
+        for _,n in ipairs({TAG_A,TAG_P,TAG_T}) do
+            local c=p:FindFirstChild(n); if c then c:Destroy() end
+        end
+    end
+
+    sw.addPart=function(p)
+        if not sw.enabled then return end
+        if not sw.isEligible(p) then return end
+        if table.find(sw.parts,p) then return end
+        local owner=partOwner[p]
+        if owner==nil then
+            if activeSwordCount==0 then return end
+            partCounter=partCounter+1
+            local assigned=((partCounter-1)%activeSwordCount)+1
+            partOwner[p]=assigned; owner=assigned
+        end
+        if owner~=slotIndex then return end
+        if getgenv().Network then getgenv().Network.RetainPart(p) end
+        sw.forcePart(p); table.insert(sw.parts,p)
+    end
+
+    sw.removePart=function(p)
+        local idx=table.find(sw.parts,p)
+        if idx then table.remove(sw.parts,idx) end
+        if partOwner[p]==slotIndex then partOwner[p]=nil end
+    end
+
+    sw.rot=function(x,y,z)
+        local cy,sy=math.cos(sw.yaw),math.sin(sw.yaw)
+        local cp,sp=math.cos(sw.pitch),math.sin(sw.pitch)
+        local rx=cy*x-sy*z; local rz=sy*x+cy*z
+        return rx,cp*y-sp*rz,sp*y+cp*rz
+    end
+
+    return sw
+end
+
+for i=1,MAX_SWORDS do table.insert(swords,createSword(i)) end
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── MODE SYSTEM — Sword / Snake / Shape / Place ─────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+local currentMode = "Sword"  -- "Sword" | "Snake" | "Shape" | "Place"
+
+local SnakeAnchor = Instance.new("Part", Workspace)
+SnakeAnchor.Anchored=true; SnakeAnchor.CanCollide=false; SnakeAnchor.Transparency=1
+SnakeAnchor.Size=Vector3.new(1,1,1); SnakeAnchor.Name="SnakeAnchor"
+SnakeAnchor.Position=humanoidRootPart.Position
+
+local ShapeAnchor = Instance.new("Part", Workspace)
+ShapeAnchor.Anchored=true; ShapeAnchor.CanCollide=false; ShapeAnchor.Transparency=1
+ShapeAnchor.Size=Vector3.new(1,1,1); ShapeAnchor.Name="ShapeAnchor"
+ShapeAnchor.Position=humanoidRootPart.Position
+
+-- 8 static placement slots — reuse the exact same sword-shape rig, slotIndex
+-- offset by 100 so their attachment tags never collide with swords[1..8]
+for i=1,MAX_SWORDS do table.insert(placeSlots, createSword(100+i)) end
+local placeOwner = {}
+
+-- generic eligibility check shared by Snake/Shape pools
+local function isEligibleGeneric(p)
+    if not p:IsA("BasePart") then return false end
+    if p.Anchored then return false end
+    if not p:IsDescendantOf(Workspace) then return false end
+    if p==SnakeAnchor or p==ShapeAnchor then return false end
+    if isUnderAnyManagedFolder(p) then return false end
+    if LocalPlayer.Character and p:IsDescendantOf(LocalPlayer.Character) then return false end
+    local a=p.Parent
+    while a and a~=Workspace do
+        if a:FindFirstChild("Humanoid") or a:FindFirstChild("Head") then return false end
+        a=a.Parent
+    end
+    return true
+end
+
+local function scanEligibleParts()
+    local pool={}
+    for _,p in ipairs(Workspace:GetDescendants()) do
+        if isEligibleGeneric(p) then table.insert(pool,p) end
+    end
+    return pool
+end
+
+-- generic rig/unrig: AlignPosition + Torque safety net, same pattern as sword engine
+local function rigPart(p, anchorPart, tagPrefix)
+    for _,x in next,p:GetChildren() do
+        if x:IsA("BodyAngularVelocity") or x:IsA("BodyForce") or x:IsA("BodyGyro")
+        or x:IsA("BodyPosition") or x:IsA("BodyThrust") or x:IsA("BodyVelocity")
+        or x:IsA("RocketPropulsion") then x:Destroy() end
+    end
+    local TAG_A=tagPrefix.."_Att"; local TAG_P=tagPrefix.."_AP"; local TAG_T=tagPrefix.."_Torq"
+    for _,n in ipairs({TAG_A,TAG_P,TAG_T}) do
+        local c=p:FindFirstChild(n); if c then c:Destroy() end
+    end
+    p.CanCollide=false
+    local att=Instance.new("Attachment",p); att.Name=TAG_A
+    local torq=Instance.new("Torque",p); torq.Name=TAG_T
+    torq.Torque=Vector3.new(1e5,1e5,1e5); torq.Attachment0=att
+    local na=Instance.new("Attachment",anchorPart)
+    local ap=Instance.new("AlignPosition",p); ap.Name=TAG_P
+    ap.MaxForce=50000; ap.MaxVelocity=600
+    ap.Responsiveness=25; ap.Attachment0=att; ap.Attachment1=na; ap.Parent=p
+    if getgenv().Network then getgenv().Network.RetainPart(p) end
+end
+
+local function unrigPart(p, tagPrefix)
+    if not p or not p.Parent then return end
+    local TAG_A=tagPrefix.."_Att"; local TAG_P=tagPrefix.."_AP"; local TAG_T=tagPrefix.."_Torq"
+    for _,n in ipairs({TAG_A,TAG_P,TAG_T}) do
+        local c=p:FindFirstChild(n); if c then c:Destroy() end
+    end
+end
+
+local function cleanAnchorAttachments(anchorPart)
+    for _,ch in ipairs(anchorPart:GetChildren()) do
+        if ch:IsA("Attachment") then ch:Destroy() end
+    end
+end
+
+-- forward declarations resolved later once GUI builds them
+local setSwordCount
+local updatePlaceDot
+
+local function stopSword()
+    if setSwordCount then setSwordCount(0) end
+end
+
+-- ─── SNAKE MODE STATE — real stud-gap chain, head moved by thumb ────────────
+local SnakePool              = {}
+local SnakeHistory           = {}   -- ordered world positions, newest first
+local snakeStudGap           = 6    -- REAL studs between each chained part
+local SNAKE_HISTORY_STEP     = 0.4  -- record a new point once head moved this far
+local SNAKE_HISTORY_HARDCAP  = 6000
+
+local function snakeRecordPoint(pos)
+    if #SnakeHistory==0 or (SnakeHistory[1]-pos).Magnitude>=SNAKE_HISTORY_STEP then
+        table.insert(SnakeHistory,1,pos)
+    end
+    local needed = math.ceil((snakeStudGap*(#SnakePool+2))/SNAKE_HISTORY_STEP)+20
+    if needed<200 then needed=200 end
+    if needed>SNAKE_HISTORY_HARDCAP then needed=SNAKE_HISTORY_HARDCAP end
+    while #SnakeHistory>needed do table.remove(SnakeHistory) end
+end
+
+local function snakePointAtDistance(dist)
+    if #SnakeHistory==0 then return SnakeAnchor.Position end
+    local accum=0
+    for i=1,#SnakeHistory-1 do
+        local p1=SnakeHistory[i]; local p2=SnakeHistory[i+1]
+        local segLen=(p1-p2).Magnitude
+        if accum+segLen>=dist then
+            local t = segLen>0 and (dist-accum)/segLen or 0
+            return p1:Lerp(p2,t)
+        end
+        accum=accum+segLen
+    end
+    return SnakeHistory[#SnakeHistory]
+end
+
+local function stopSnake()
+    for _,p in ipairs(SnakePool) do unrigPart(p,"SNK") end
+    SnakePool={}
+    SnakeHistory={}
+    cleanAnchorAttachments(SnakeAnchor)
+end
+
+local function startSnake()
+    SnakePool = scanEligibleParts()
+    for _,p in ipairs(SnakePool) do rigPart(p, SnakeAnchor, "SNK") end
+
+    local startPos = SnakeAnchor.Position
+    local dir = Vector3.new(1,0,0)
+    if humanoidRootPart then
+        local cf=humanoidRootPart.CFrame
+        startPos = cf.Position + (-cf.RightVector)*20
+        dir = -cf.RightVector
+    end
+    SnakeAnchor.Position = startPos
+
+    -- prefill history so the chain already trails behind the head on entry
+    SnakeHistory = {}
+    local steps = math.ceil((snakeStudGap*(#SnakePool+2))/SNAKE_HISTORY_STEP)+20
+    for k=0,steps do
+        table.insert(SnakeHistory, startPos - dir*(k*SNAKE_HISTORY_STEP))
+    end
+end
+
+-- ─── SHAPE MODE STATE ─────────────────────────────────────────────────────────
+local ShapePool   = {}
+local shapeLocked = false
+local shapeSize   = 40
+
+local GOLDEN_ANGLE = math.pi*(3-math.sqrt(5))
+
+local function shapeSphere(i,n,size)
+    local idx=i-1; local nn=math.max(n-1,1)
+    local y=1-(idx/nn)*2
+    local r=math.sqrt(math.max(0,1-y*y))
+    local theta=GOLDEN_ANGLE*idx
+    return math.cos(theta)*r*size, y*size, math.sin(theta)*r*size
+end
+local function shapeCube(i,n,size)
+    local face=(i-1)%6
+    local t1=((i*37)%977)/977*2-1
+    local t2=((i*53)%991)/991*2-1
+    local hs=size
+    if face==0 then return  hs, t1*hs, t2*hs end
+    if face==1 then return -hs, t1*hs, t2*hs end
+    if face==2 then return t1*hs,  hs, t2*hs end
+    if face==3 then return t1*hs, -hs, t2*hs end
+    if face==4 then return t1*hs, t2*hs,  hs end
+    return t1*hs, t2*hs, -hs
+end
+local function shapeRing(i,n,size)
+    local a=2*math.pi*(i-1)/math.max(n,1)
+    return math.cos(a)*size, 0, math.sin(a)*size
+end
+local function shapeSpiral(i,n,size)
+    local t=(i-1)/math.max(n-1,1)
+    local turns=4
+    local a=t*turns*2*math.pi
+    local r=size*(0.2+0.8*t)
+    local y=(t-0.5)*size*1.6
+    return math.cos(a)*r, y, math.sin(a)*r
+end
+local function shapeWall(i,n,size)
+    local cols=math.max(1,math.ceil(math.sqrt(n)))
+    local rows=math.max(1,math.ceil(n/cols))
+    local row=math.floor((i-1)/cols)
+    local col=(i-1)%cols
+    local cx=(cols-1>0) and cols-1 or 1
+    local rx=(rows-1>0) and rows-1 or 1
+    local x=(col/cx-0.5)*size*2
+    local y=(row/rx-0.5)*size*2
+    return x, y, 0
+end
+local function shapeStar(i,n,size)
+    local points=5
+    local a=2*math.pi*(i-1)/math.max(n,1)
+    local segAngle=math.pi/points
+    local k=math.floor(a/segAngle)
+    local localA=a-k*segAngle
+    local inner=size*0.45
+    local r
+    if k%2==0 then r=size-(size-inner)*(localA/segAngle)
+    else r=inner+(size-inner)*(localA/segAngle) end
+    return math.cos(a)*r, 0, math.sin(a)*r
+end
+
+local SHAPES = {
+    {name="Sphere", fn=shapeSphere},
+    {name="Cube",   fn=shapeCube},
+    {name="Ring",   fn=shapeRing},
+    {name="Spiral", fn=shapeSpiral},
+    {name="Wall",   fn=shapeWall},
+    {name="Star",   fn=shapeStar},
+}
+local shapeIdx = 1
+
+local function stopShape()
+    for _,p in ipairs(ShapePool) do unrigPart(p,"SHP") end
+    ShapePool={}
+    cleanAnchorAttachments(ShapeAnchor)
+end
+
+local function startShape()
+    ShapePool = scanEligibleParts()
+    for _,p in ipairs(ShapePool) do rigPart(p, ShapeAnchor, "SHP") end
+    if humanoidRootPart then
+        local cf=humanoidRootPart.CFrame
+        ShapeAnchor.Position = cf.Position + cf.LookVector*20 + Vector3.new(0,15,0)
+    end
+end
+
+-- ─── PLACE MODE STATE — up to 8 static points, placed/deleted freely ────────
+local function resetPlacements()
+    for _,ps in ipairs(placeSlots) do
+        for _,p in ipairs(ps.parts) do ps.cleanPart(p) end
+        ps.parts={}
+        cleanAnchorAttachments(ps.anchor)
+    end
+    placeOwner={}
+
+    local enabledList={}
+    for _,ps in ipairs(placeSlots) do if ps.enabled then table.insert(enabledList,ps) end end
+    if #enabledList==0 then return end
+
+    local pool=scanEligibleParts()
+    for i,p in ipairs(pool) do
+        local assigned = enabledList[((i-1)%#enabledList)+1]
+        placeOwner[p]=assigned
+        if getgenv().Network then getgenv().Network.RetainPart(p) end
+        assigned.forcePart(p); table.insert(assigned.parts,p)
+    end
+end
+
+local function placeSlotAt(slotIdx, worldPos)
+    local ps=placeSlots[slotIdx]
+    ps.enabled=true
+    ps.centerPos=worldPos
+    ps.anchor.Position=worldPos
+    resetPlacements()
+    if updatePlaceDot then updatePlaceDot(slotIdx) end
+end
+
+local function deletePlaceSlot(slotIdx)
+    local ps=placeSlots[slotIdx]
+    if not ps.enabled then return end
+    for _,p in ipairs(ps.parts) do ps.cleanPart(p); placeOwner[p]=nil end
+    ps.parts={}
+    cleanAnchorAttachments(ps.anchor)
+    ps.enabled=false
+    resetPlacements()
+    if updatePlaceDot then updatePlaceDot(slotIdx) end
+    playSound("12221967")
+end
+
+local function stopPlace()
+    for _,ps in ipairs(placeSlots) do
+        for _,p in ipairs(ps.parts) do ps.cleanPart(p) end
+        ps.parts={}
+        ps.enabled=false
+        cleanAnchorAttachments(ps.anchor)
+    end
+    placeOwner={}
+    for i=1,MAX_SWORDS do if updatePlaceDot then updatePlaceDot(i) end end
+end
+
+-- raycast from a screen point onto real world geometry (floors, walls, roofs…)
+local function raycastPlace(screenPos)
+    local cam=Workspace.CurrentCamera
+    if not cam then return humanoidRootPart.Position end
+    local ray=cam:ScreenPointToRay(screenPos.X,screenPos.Y)
+
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    local exclude={}
+    if LocalPlayer.Character then table.insert(exclude,LocalPlayer.Character) end
+    for _,sw in ipairs(swords) do table.insert(exclude,sw.folder) end
+    for _,ps in ipairs(placeSlots) do table.insert(exclude,ps.folder) end
+    table.insert(exclude,SnakeAnchor); table.insert(exclude,ShapeAnchor)
+    params.FilterDescendantsInstances=exclude
+    params.IgnoreWater=true
+
+    local result=Workspace:Raycast(ray.Origin, ray.Direction*500, params)
+    if result then return result.Position end
+    return ray.Origin+ray.Direction*50
+end
+
+-- ─── MODE SWITCH ──────────────────────────────────────────────────────────────
+local setUIMode -- forward declared, assigned once GUI panels exist
+
+local function enterMode(newMode)
+    if currentMode=="Sword" then stopSword()
+    elseif currentMode=="Snake" then stopSnake()
+    elseif currentMode=="Shape" then stopShape()
+    elseif currentMode=="Place" then stopPlace() end
+
+    currentMode = newMode
+
+    if newMode=="Snake" then startSnake()
+    elseif newMode=="Shape" then startShape() end
+    -- Place mode starts empty — you tap the world to place each of the 8 points
+
+    if setUIMode then setUIMode(newMode) end
+    playSound("12221967")
+end
+
+-- auto-pickup new unanchored parts spawned later, routed to whichever mode is active
+Workspace.DescendantAdded:Connect(function(p)
+    if not (p:IsA("BasePart") and not p.Anchored) then return end
+    if currentMode=="Snake" then
+        if isEligibleGeneric(p) and not table.find(SnakePool,p) then
+            table.insert(SnakePool,p); rigPart(p,SnakeAnchor,"SNK")
+        end
+    elseif currentMode=="Shape" then
+        if isEligibleGeneric(p) and not table.find(ShapePool,p) then
+            table.insert(ShapePool,p); rigPart(p,ShapeAnchor,"SHP")
+        end
+    elseif currentMode=="Place" then
+        if isEligibleGeneric(p) and not placeOwner[p] then
+            local enabledList={}
+            for _,ps in ipairs(placeSlots) do if ps.enabled then table.insert(enabledList,ps) end end
+            if #enabledList>0 then
+                local assigned=enabledList[(#placeOwner % #enabledList)+1]
+                placeOwner[p]=assigned
+                if getgenv().Network then getgenv().Network.RetainPart(p) end
+                assigned.forcePart(p); table.insert(assigned.parts,p)
+            end
+        end
+    end
+end)
+Workspace.DescendantRemoving:Connect(function(p)
+    local i1=table.find(SnakePool,p); if i1 then table.remove(SnakePool,i1) end
+    local i2=table.find(ShapePool,p); if i2 then table.remove(ShapePool,i2) end
+    placeOwner[p]=nil
+end)
+
+-- ─── Partition reset (Sword mode only) ───────────────────────────────────────
+local function resetPartitions()
+    for _,sw in ipairs(swords) do
+        for _,p in ipairs(sw.parts) do sw.cleanPart(p) end
+        sw.parts={}
+        cleanAnchorAttachments(sw.anchor)
+    end
+    partOwner={}; partCounter=0
+    if activeSwordCount==0 then return end
+
+    local pool={}
+    for _,p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and not p.Anchored and p:IsDescendantOf(Workspace) then
+            local skip=isUnderAnyManagedFolder(p)
+            if not skip and LocalPlayer.Character
+            and p:IsDescendantOf(LocalPlayer.Character) then skip=true end
+            if not skip then
+                local a=p.Parent
+                while a and a~=Workspace do
+                    if a:FindFirstChild("Humanoid") or a:FindFirstChild("Head") then
+                        skip=true; break end
+                    a=a.Parent
+                end
+            end
+            if not skip then table.insert(pool,p) end
+        end
+    end
+
+    for i,p in ipairs(pool) do
+        local assigned=((i-1)%activeSwordCount)+1
+        partOwner[p]=assigned; partCounter=i
+        local sw=swords[assigned]
+        if sw.enabled then
+            if getgenv().Network then getgenv().Network.RetainPart(p) end
+            sw.forcePart(p); table.insert(sw.parts,p)
+        end
+    end
+end
+
+local function globalAdd(p)
+    if currentMode~="Sword" then return end
+    if activeSwordCount==0 then return end
+    if not p:IsA("BasePart") or p.Anchored then return end
+    if not p:IsDescendantOf(Workspace) then return end
+    if isUnderAnyManagedFolder(p) then return end
+    if LocalPlayer.Character and p:IsDescendantOf(LocalPlayer.Character) then return end
+    local a=p.Parent
+    while a and a~=Workspace do
+        if a:FindFirstChild("Humanoid") or a:FindFirstChild("Head") then return end
+        a=a.Parent
+    end
+    if partOwner[p] then
+        local sw=swords[partOwner[p]]
+        if sw and sw.enabled and not table.find(sw.parts,p) then
+            sw.forcePart(p); table.insert(sw.parts,p) end
+        return
+    end
+    partCounter=partCounter+1
+    local assigned=((partCounter-1)%activeSwordCount)+1
+    partOwner[p]=assigned
+    local sw=swords[assigned]
+    if sw and sw.enabled then
+        if getgenv().Network then getgenv().Network.RetainPart(p) end
+        sw.forcePart(p); table.insert(sw.parts,p)
+    end
+end
+
+local function globalRemove(p)
+    for _,sw in ipairs(swords) do
+        local idx=table.find(sw.parts,p)
+        if idx then table.remove(sw.parts,idx) end
+    end
+    partOwner[p]=nil
+end
+
+Workspace.DescendantAdded:Connect(globalAdd)
+Workspace.DescendantRemoving:Connect(globalRemove)
+RunService.Stepped:Connect(function()
+    if currentMode~="Sword" then return end
+    for _,p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and not p.Anchored and not partOwner[p] then
+            globalAdd(p)
+        end
+    end
+end)
+
+-- ─── Sword shape engine ───────────────────────────────────────────────────────
+RunService.Heartbeat:Connect(function()
+    for _,sw in ipairs(swords) do
+        if sw.enabled then
+            for i,part in ipairs(sw.parts) do
+                if part.Parent and not part.Anchored then
+                    local s=getSlot(i)
+                    local rx,ry,rz=sw.rot(s.x,s.y,s.z)
+                    local target=sw.centerPos+Vector3.new(rx,ry,rz)
+                    local dir=target-part.Position
+                    if dir.Magnitude>0 then part.Velocity=dir.Unit*999999 end
+                end
+            end
+        end
+    end
+end)
+
+-- ─── Sword follow engine (Sword mode only — swords track the player) ────────
+RunService.Heartbeat:Connect(function()
+    for _,sw in ipairs(swords) do
+        if sw.enabled and not sw.fingerActive and not moveAllActive then
+            sw.centerPos=sw.getFollowPos()
+            sw.anchor.Position=sw.centerPos
+        end
+    end
+end)
+
+-- ─── Sword move-all engine ─────────────────────────────────────────────────────
+RunService.Heartbeat:Connect(function()
+    if currentMode~="Sword" then return end
+    if not moveAllEnabled or not moveAllActive then return end
+    local cam=Workspace.CurrentCamera; if not cam then return end
+    local cf=cam.CFrame
+    local fwd=Vector3.new(cf.LookVector.X,0,cf.LookVector.Z)
+    if fwd.Magnitude<0.01 then return end
+    fwd=fwd.Unit
+    local rgt=Vector3.new(cf.RightVector.X,0,cf.RightVector.Z).Unit
+
+    local SPEED=0.55
+    local move=(rgt*moveAllDelta.X + fwd*(-moveAllDelta.Y))*SPEED
+
+    for i,sw in ipairs(swords) do
+        if sw.enabled then
+            local newPos=sw.centerPos+move
+            local lockedY=moveAllLockedY[i] or sw.centerPos.Y
+            sw.centerPos=Vector3.new(newPos.X,lockedY,newPos.Z)
+            sw.anchor.Position=sw.centerPos
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── PLACE ENGINE — static points, no following, same 500-point shape ───────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+RunService.Heartbeat:Connect(function()
+    for _,ps in ipairs(placeSlots) do
+        if ps.enabled then
+            for i,part in ipairs(ps.parts) do
+                if part.Parent and not part.Anchored then
+                    local s=getSlot(i)
+                    local rx,ry,rz=ps.rot(s.x,s.y,s.z)
+                    local target=ps.centerPos+Vector3.new(rx,ry,rz)
+                    local dir=target-part.Position
+                    if dir.Magnitude>0 then part.Velocity=dir.Unit*999999 end
+                end
+            end
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── SNAKE ENGINE — real stud-gap chain ──────────────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+RunService.Heartbeat:Connect(function()
+    if currentMode~="Snake" then return end
+    snakeRecordPoint(SnakeAnchor.Position)
+
+    for i,part in ipairs(SnakePool) do
+        if part.Parent and not part.Anchored then
+            local target = snakePointAtDistance(i*snakeStudGap)
+            local dir = target-part.Position
+            if dir.Magnitude>0.05 then
+                part.Velocity = dir.Unit*math.min(dir.Magnitude*25+15,500)
+            else
+                part.Velocity=Vector3.new()
+            end
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── SHAPE ENGINE ─────────────────────────────────────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+RunService.Heartbeat:Connect(function()
+    if currentMode~="Shape" then return end
+    if not shapeLocked and humanoidRootPart then
+        local cf=humanoidRootPart.CFrame
+        ShapeAnchor.Position = cf.Position + cf.LookVector*20 + Vector3.new(0,15,0)
+    end
+
+    local n=#ShapePool
+    if n==0 then return end
+    local fn=SHAPES[shapeIdx].fn
+    local center=ShapeAnchor.Position
+    for i,part in ipairs(ShapePool) do
+        if part.Parent and not part.Anchored then
+            local x,y,z=fn(i,n,shapeSize)
+            local target=center+Vector3.new(x,y,z)
+            local dir=target-part.Position
+            if dir.Magnitude>0.05 then
+                part.Velocity=dir.Unit*math.min(dir.Magnitude*20+10,400)
+            else
+                part.Velocity=Vector3.new()
+            end
+        end
+    end
+end)
+
+-- ─── Y-locked flat plane resolver (used by individual sword drag) ────────────
+local function screenToWorld(sp,planeY)
+    local cam=Workspace.CurrentCamera; if not cam then return nil end
+    local ray=cam:ScreenPointToRay(sp.X,sp.Y)
+    local d=ray.Direction
+    if math.abs(d.Y)<0.0001 then return ray.Origin+d*200 end
+    local t=(planeY-ray.Origin.Y)/d.Y
+    if t<=0 then return ray.Origin+d*200 end
+    return ray.Origin+d*t
+end
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── GUI ──────────────────────────────────────────────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+local ScreenGui=Instance.new("ScreenGui")
+ScreenGui.Name="DevilsBlade8GUI"; ScreenGui.ResetOnSpawn=false
+ScreenGui.Parent=LocalPlayer:WaitForChild("PlayerGui")
+
+local sharedOverlay=Instance.new("Frame")
+sharedOverlay.Size=UDim2.new(1,0,1,0); sharedOverlay.BackgroundTransparency=1
+sharedOverlay.BorderSizePixel=0; sharedOverlay.ZIndex=0
+sharedOverlay.Visible=true; sharedOverlay.Parent=ScreenGui
+
+local dotColors8={
+    Color3.fromRGB(220,40,40),   Color3.fromRGB(40,180,220),
+    Color3.fromRGB(80,220,80),   Color3.fromRGB(220,160,40),
+    Color3.fromRGB(200,40,220),  Color3.fromRGB(40,220,160),
+    Color3.fromRGB(220,100,40),  Color3.fromRGB(100,100,255),
+}
+local fingerDots={}
+for i=1,MAX_SWORDS do
+    local fd=Instance.new("Frame")
+    fd.Size=UDim2.new(0,24,0,24); fd.AnchorPoint=Vector2.new(0.5,0.5)
+    fd.BackgroundColor3=dotColors8[i]; fd.BackgroundTransparency=0.15
+    fd.BorderSizePixel=0; fd.Visible=false; fd.ZIndex=10; fd.Parent=ScreenGui
+    Instance.new("UICorner",fd).CornerRadius=UDim.new(1,0)
+    fingerDots[i]=fd
+end
+
+local touchToSword={}
+local swordDragY={}
+
+-- individual sword drag — Sword mode only, only when Move-All is OFF
+sharedOverlay.InputBegan:Connect(function(inp)
+    if currentMode~="Sword" then return end
+    if moveAllEnabled then return end
+    if inp.UserInputType~=Enum.UserInputType.Touch
+    and inp.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    for i,sw in ipairs(swords) do
+        if sw.enabled and not sw.fingerActive then
+            sw.fingerActive=true; sw.fingerTouch=inp; touchToSword[inp]=i
+            swordDragY[i]=sw.centerPos.Y
+            local wp=screenToWorld(Vector2.new(inp.Position.X,inp.Position.Y),swordDragY[i])
+            if wp then
+                local locked=Vector3.new(wp.X,swordDragY[i],wp.Z)
+                sw.centerPos=locked; sw.anchor.Position=locked
+                fingerDots[i].Position=UDim2.new(0,inp.Position.X,0,inp.Position.Y)
+                fingerDots[i].Visible=true
+            end
+            break
+        end
+    end
+end)
+
+-- ─── Place mode: tap to place / tap a dot and drag to move it ────────────────
+local placeTouchToSlot={}
+local placeDots={}
+
+sharedOverlay.InputBegan:Connect(function(inp)
+    if currentMode~="Place" then return end
+    if inp.UserInputType~=Enum.UserInputType.Touch
+    and inp.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+
+    -- tapping near an existing placed dot grabs it for dragging
+    for i,ps in ipairs(placeSlots) do
+        if ps.enabled and placeDots[i] and placeDots[i].Visible then
+            local dp=placeDots[i].Position
+            local dist=(Vector2.new(inp.Position.X,inp.Position.Y)
+                -Vector2.new(dp.X.Offset,dp.Y.Offset)).Magnitude
+            if dist<30 then
+                placeTouchToSlot[inp]=i
+                return
+            end
+        end
+    end
+
+    -- otherwise place a brand new point in the next free slot (max 8)
+    local slotIdx=nil
+    for i,ps in ipairs(placeSlots) do if not ps.enabled then slotIdx=i; break end end
+    if not slotIdx then return end
+    local hit=raycastPlace(Vector2.new(inp.Position.X,inp.Position.Y))
+    placeSlotAt(slotIdx, hit)
+    placeTouchToSlot[inp]=slotIdx
+end)
+
+-- ─── Snake mode: tap/drag the green head dot — no joystick ───────────────────
+local SnakeHeadDot=Instance.new("Frame")
+SnakeHeadDot.Size=UDim2.new(0,30,0,30); SnakeHeadDot.AnchorPoint=Vector2.new(0.5,0.5)
+SnakeHeadDot.BackgroundColor3=Color3.fromRGB(80,220,80); SnakeHeadDot.BackgroundTransparency=0.1
+SnakeHeadDot.BorderSizePixel=0; SnakeHeadDot.Visible=false; SnakeHeadDot.ZIndex=10
+SnakeHeadDot.Parent=ScreenGui
+Instance.new("UICorner",SnakeHeadDot).CornerRadius=UDim.new(1,0)
+local shLbl=Instance.new("TextLabel"); shLbl.Size=UDim2.new(1,0,1,0)
+shLbl.BackgroundTransparency=1; shLbl.Text="🐍"; shLbl.TextSize=14
+shLbl.Font=Enum.Font.GothamBold; shLbl.ZIndex=11; shLbl.Parent=SnakeHeadDot
+
+local snakeHeadTouch=nil
+sharedOverlay.InputBegan:Connect(function(inp)
+    if currentMode~="Snake" then return end
+    if inp.UserInputType~=Enum.UserInputType.Touch
+    and inp.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+    -- tap anywhere sends the head there immediately, then keep dragging if held
+    local hit=raycastPlace(Vector2.new(inp.Position.X,inp.Position.Y))
+    SnakeAnchor.Position=hit
+    snakeHeadTouch=inp
+end)
+
+UserInputService.InputChanged:Connect(function(inp)
+    local i=touchToSword[inp]
+    if i then
+        local sw=swords[i]; if not sw or not sw.fingerActive then return end
+        if inp.UserInputType~=Enum.UserInputType.Touch
+        and inp.UserInputType~=Enum.UserInputType.MouseMovement then return end
+        local lockedY=swordDragY[i] or sw.centerPos.Y
+        local wp=screenToWorld(Vector2.new(inp.Position.X,inp.Position.Y),lockedY)
+        if wp then
+            local locked=Vector3.new(wp.X,lockedY,wp.Z)
+            sw.centerPos=locked; sw.anchor.Position=locked
+            fingerDots[i].Position=UDim2.new(0,inp.Position.X,0,inp.Position.Y)
+            fingerDots[i].Visible=true
+        end
+        return
+    end
+
+    local slotIdx=placeTouchToSlot[inp]
+    if slotIdx and currentMode=="Place" then
+        if inp.UserInputType~=Enum.UserInputType.Touch
+        and inp.UserInputType~=Enum.UserInputType.MouseMovement then return end
+        local hit=raycastPlace(Vector2.new(inp.Position.X,inp.Position.Y))
+        local ps=placeSlots[slotIdx]
+        ps.centerPos=hit; ps.anchor.Position=hit
+        if updatePlaceDot then updatePlaceDot(slotIdx) end
+        return
+    end
+
+    if inp==snakeHeadTouch and currentMode=="Snake" then
+        if inp.UserInputType~=Enum.UserInputType.Touch
+        and inp.UserInputType~=Enum.UserInputType.MouseMovement then return end
+        local hit=raycastPlace(Vector2.new(inp.Position.X,inp.Position.Y))
+        SnakeAnchor.Position=hit
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(inp)
+    local i=touchToSword[inp]
+    if i then
+        local sw=swords[i]
+        if sw then
+            sw.fingerActive=false; sw.fingerTouch=nil; swordDragY[i]=nil
+            sw.centerPos=sw.getFollowPos(); sw.anchor.Position=sw.centerPos
+            fingerDots[i].Visible=false
+        end
+        touchToSword[inp]=nil
+    end
+    if placeTouchToSlot[inp] then placeTouchToSlot[inp]=nil end
+    if inp==snakeHeadTouch then snakeHeadTouch=nil end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local cam=Workspace.CurrentCamera
+    if not cam then return end
+
+    if currentMode=="Snake" then
+        local sp,onScreen=cam:WorldToViewportPoint(SnakeAnchor.Position)
+        SnakeHeadDot.Visible=onScreen
+        if onScreen then SnakeHeadDot.Position=UDim2.new(0,sp.X,0,sp.Y) end
+    else
+        SnakeHeadDot.Visible=false
+    end
+
+    for i,ps in ipairs(placeSlots) do
+        local dot=placeDots[i]
+        if dot then
+            if currentMode=="Place" and ps.enabled then
+                local sp,onScreen=cam:WorldToViewportPoint(ps.centerPos)
+                dot.Visible=onScreen
+                if onScreen then dot.Position=UDim2.new(0,sp.X,0,sp.Y) end
+            else
+                dot.Visible=false
+            end
+        end
+    end
+end)
+
+-- ─── Main panel ───────────────────────────────────────────────────────────────
+local PANEL_H=700
+
+local MainFrame=Instance.new("Frame")
+MainFrame.Size=UDim2.new(0,260,0,PANEL_H)
+MainFrame.Position=UDim2.new(0.5,-130,0.5,-(PANEL_H/2))
+MainFrame.BackgroundColor3=Color3.fromRGB(12,3,3)
+MainFrame.BorderSizePixel=0; MainFrame.ZIndex=5; MainFrame.Parent=ScreenGui
+Instance.new("UICorner",MainFrame).CornerRadius=UDim.new(0,16)
+
+local pStroke=Instance.new("UIStroke"); pStroke.Color=Color3.fromRGB(180,30,30)
+pStroke.Thickness=1.5; pStroke.Parent=MainFrame
+
+local DragHandle=Instance.new("Frame")
+DragHandle.Size=UDim2.new(1,0,1,0); DragHandle.BackgroundTransparency=1
+DragHandle.BorderSizePixel=0; DragHandle.ZIndex=6; DragHandle.Parent=MainFrame
+
+local panelDragging=false; local panelTouchId=nil
+local panelDragStart=Vector2.new(); local panelStartPos=MainFrame.Position
+DragHandle.InputBegan:Connect(function(inp)
+    if inp.UserInputType~=Enum.UserInputType.MouseButton1
+    and inp.UserInputType~=Enum.UserInputType.Touch then return end
+    if panelDragging then return end
+    panelDragging=true; panelTouchId=inp
+    panelDragStart=Vector2.new(inp.Position.X,inp.Position.Y)
+    panelStartPos=MainFrame.Position
+end)
+UserInputService.InputChanged:Connect(function(inp)
+    if not panelDragging or inp~=panelTouchId then return end
+    if inp.UserInputType~=Enum.UserInputType.Touch
+    and inp.UserInputType~=Enum.UserInputType.MouseMovement then return end
+    local dx=inp.Position.X-panelDragStart.X
+    local dy=inp.Position.Y-panelDragStart.Y
+    MainFrame.Position=UDim2.new(panelStartPos.X.Scale,panelStartPos.X.Offset+dx,
+        panelStartPos.Y.Scale,panelStartPos.Y.Offset+dy)
+end)
+UserInputService.InputEnded:Connect(function(inp)
+    if inp==panelTouchId then panelDragging=false; panelTouchId=nil end
+end)
+
+-- helpers
+local function mkL(par,txt,y,ts,col)
+    local L=Instance.new("TextLabel")
+    L.Size=UDim2.new(1,-8,0,18); L.Position=UDim2.new(0,4,0,y)
+    L.Text=txt; L.TextColor3=col or Color3.fromRGB(255,180,180)
+    L.BackgroundTransparency=1; L.Font=Enum.Font.Fondamento
+    L.TextSize=ts or 12; L.TextXAlignment=Enum.TextXAlignment.Left
+    L.ZIndex=7; L.Parent=par; return L
+end
+local function mkB(par,txt,y,w,x,bg,tc,ts)
+    w=w or 0.8; x=x or 0.1
+    bg=bg or Color3.fromRGB(140,0,0); tc=tc or Color3.fromRGB(255,255,255)
+    local B=Instance.new("TextButton")
+    B.Size=UDim2.new(w,0,0,28); B.Position=UDim2.new(x,0,0,y)
+    B.Text=txt; B.BackgroundColor3=bg; B.TextColor3=tc
+    B.Font=Enum.Font.Fondamento; B.TextSize=ts or 13
+    B.BorderSizePixel=0; B.ZIndex=8; B.Parent=par
+    Instance.new("UICorner",B).CornerRadius=UDim.new(0,8)
+    return B
+end
+local function mkStepper(par,lbl,y,get,inc,dec)
+    mkL(par,lbl,y)
+    local d=mkB(par,"−",y+18,0.2,0.04,Color3.fromRGB(120,30,0))
+    local disp=Instance.new("TextLabel")
+    disp.Size=UDim2.new(0.46,0,0,28); disp.Position=UDim2.new(0.27,0,0,y+18)
+    disp.Text=tostring(get()); disp.BackgroundColor3=Color3.fromRGB(30,6,6)
+    disp.TextColor3=Color3.fromRGB(255,210,200); disp.Font=Enum.Font.Fondamento
+    disp.TextSize=13; disp.BorderSizePixel=0; disp.ZIndex=7; disp.Parent=par
+    Instance.new("UICorner",disp).CornerRadius=UDim.new(0,6)
+    local u=mkB(par,"+",y+18,0.2,0.76,Color3.fromRGB(180,20,0))
+    d.MouseButton1Click:Connect(function() dec();disp.Text=tostring(get());playSound("12221967") end)
+    u.MouseButton1Click:Connect(function() inc();disp.Text=tostring(get());playSound("12221967") end)
+    return disp
+end
+
+-- title
+local TitleBg=Instance.new("Frame")
+TitleBg.Size=UDim2.new(1,0,0,36); TitleBg.Position=UDim2.new(0,0,0,0)
+TitleBg.BackgroundColor3=Color3.fromRGB(90,0,0); TitleBg.BorderSizePixel=0
+TitleBg.ZIndex=6; TitleBg.Parent=MainFrame
+Instance.new("UICorner",TitleBg).CornerRadius=UDim.new(0,16)
+
+local Title=Instance.new("TextLabel")
+Title.Size=UDim2.new(1,-206,0,36); Title.Position=UDim2.new(0,0,0,0)
+Title.Text="Devil's Blade"
+Title.TextColor3=Color3.fromRGB(255,80,80); Title.BackgroundTransparency=1
+Title.Font=Enum.Font.Fondamento; Title.TextSize=14; Title.BorderSizePixel=0
+Title.TextXAlignment=Enum.TextXAlignment.Left
+Title.ZIndex=7; Title.Parent=MainFrame
+
+-- ─── Mode selector buttons (Sword / Snake / Shape / Place) ───────────────────
+local ACTIVE_COL   = Color3.fromRGB(0,170,90)
+local INACTIVE_COL = Color3.fromRGB(60,20,20)
+
+local function mkModeBtn(txt,x)
+    local b=Instance.new("TextButton")
+    b.Size=UDim2.new(0,38,0,26); b.Position=UDim2.new(1,x,0,5)
+    b.Text=txt; b.Font=Enum.Font.GothamBold; b.TextSize=13
+    b.TextColor3=Color3.new(1,1,1); b.BorderSizePixel=0
+    b.ZIndex=9; b.Parent=MainFrame
+    Instance.new("UICorner",b).CornerRadius=UDim.new(0,8)
+    return b
+end
+local modeBtnSword=mkModeBtn("⚔",-190)
+local modeBtnSnake=mkModeBtn("🐍",-150)
+local modeBtnShape=mkModeBtn("🔷",-110)
+local modeBtnPlace=mkModeBtn("📍",-70)
+
+local minimized=false
+local MinBtn=mkB(MainFrame,"-",4,0,0,Color3.fromRGB(160,0,0))
+MinBtn.Size=UDim2.new(0,24,0,24); MinBtn.Position=UDim2.new(1,-28,0,6); MinBtn.ZIndex=10
+
+-- ─── Mode content panels (same coordinate space as MainFrame) ────────────────
+local SwordPanel=Instance.new("Frame")
+SwordPanel.Size=UDim2.new(1,0,1,0); SwordPanel.Position=UDim2.new(0,0,0,0)
+SwordPanel.BackgroundTransparency=1; SwordPanel.BorderSizePixel=0
+SwordPanel.ZIndex=7; SwordPanel.Parent=MainFrame
+
+local SnakePanel=Instance.new("Frame")
+SnakePanel.Size=UDim2.new(1,0,1,0); SnakePanel.Position=UDim2.new(0,0,0,0)
+SnakePanel.BackgroundTransparency=1; SnakePanel.BorderSizePixel=0
+SnakePanel.Visible=false; SnakePanel.ZIndex=7; SnakePanel.Parent=MainFrame
+
+local ShapePanel=Instance.new("Frame")
+ShapePanel.Size=UDim2.new(1,0,1,0); ShapePanel.Position=UDim2.new(0,0,0,0)
+ShapePanel.BackgroundTransparency=1; ShapePanel.BorderSizePixel=0
+ShapePanel.Visible=false; ShapePanel.ZIndex=7; ShapePanel.Parent=MainFrame
+
+local PlacePanel=Instance.new("Frame")
+PlacePanel.Size=UDim2.new(1,0,1,0); PlacePanel.Position=UDim2.new(0,0,0,0)
+PlacePanel.BackgroundTransparency=1; PlacePanel.BorderSizePixel=0
+PlacePanel.Visible=false; PlacePanel.ZIndex=7; PlacePanel.Parent=MainFrame
+
+MinBtn.MouseButton1Click:Connect(function()
+    minimized=not minimized
+    for _,c in ipairs(MainFrame:GetChildren()) do
+        if c~=MinBtn and c.Name~="UICorner" and c~=DragHandle and c~=TitleBg
+        and c~=modeBtnSword and c~=modeBtnSnake and c~=modeBtnShape and c~=modeBtnPlace
+        and c:IsA("GuiObject") then
+            c.Visible=not minimized
+        end
+    end
+    MinBtn.Text=minimized and "+" or "-"
+    MainFrame.Size=minimized and UDim2.new(0,260,0,40) or UDim2.new(0,260,0,PANEL_H)
+    if not minimized and setUIMode then setUIMode(currentMode) end
+end)
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── SWORD PANEL CONTENTS (identical offsets to the original script) ─────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+mkL(SwordPanel,"Summon Count",42,13)
+
+local countBtns={}
+local countColors8={
+    Color3.fromRGB(160,0,0),    Color3.fromRGB(0,100,160),
+    Color3.fromRGB(0,140,60),   Color3.fromRGB(160,80,0),
+    Color3.fromRGB(140,0,140),  Color3.fromRGB(0,130,110),
+    Color3.fromRGB(100,60,0),   Color3.fromRGB(60,60,180),
+}
+for i=1,8 do
+    local col=((i-1)%4)
+    local row=math.floor((i-1)/4)
+    local bx=col*0.24+0.02
+    local by=58+row*30
+    local b=mkB(SwordPanel,tostring(i),by,0.2,bx,Color3.fromRGB(60,60,60),Color3.fromRGB(255,255,255),13)
+    countBtns[i]=b
+end
+
+setSwordCount=function(n)
+    activeSwordCount=n
+    for i=1,MAX_SWORDS do
+        swords[i].enabled=(i<=n)
+        countBtns[i].BackgroundColor3=(i<=n) and countColors8[i] or Color3.fromRGB(60,60,60)
+        fingerDots[i].Visible=false
+        swords[i].fingerActive=false; swords[i].fingerTouch=nil; swordDragY[i]=nil
+    end
+    touchToSword={}; resetPartitions()
+    for i=1,n do
+        swords[i].centerPos=swords[i].getFollowPos()
+        swords[i].anchor.Position=swords[i].centerPos
+    end
+    playSound("12221967")
+end
+for i=1,MAX_SWORDS do
+    countBtns[i].MouseButton1Click:Connect(function()
+        if currentMode~="Sword" then return end
+        setSwordCount(i)
+    end)
+end
+
+-- ─── MOVE ALL BUTTON ─────────────────────────────────────────────────────────
+local moveAllBtn=mkB(SwordPanel,"🔗  Move All: OFF",122,0.9,0.05,
+    Color3.fromRGB(40,40,120),Color3.fromRGB(200,200,255),14)
+
+moveAllBtn.MouseButton1Click:Connect(function()
+    if currentMode~="Sword" then return end
+    moveAllEnabled=not moveAllEnabled
+    if moveAllEnabled then
+        for i,sw in ipairs(swords) do
+            if sw.fingerActive then
+                sw.fingerActive=false; sw.fingerTouch=nil
+                fingerDots[i].Visible=false
+            end
+        end
+        touchToSword={}
+        for i,sw in ipairs(swords) do
+            moveAllLockedY[i]=sw.centerPos.Y
+        end
+        moveAllBtn.Text="🔗  Move All: ON"
+        moveAllBtn.BackgroundColor3=Color3.fromRGB(0,160,80)
+        pStroke.Color=Color3.fromRGB(0,220,100)
+    else
+        moveAllActive=false; moveAllTouch=nil
+        moveAllDelta=Vector2.new()
+        moveAllLockedY={}
+        moveAllBtn.Text="🔗  Move All: OFF"
+        moveAllBtn.BackgroundColor3=Color3.fromRGB(40,40,120)
+        pStroke.Color=Color3.fromRGB(180,30,30)
+    end
+    playSound("12221967")
+end)
+
+local infoLbl=Instance.new("TextLabel")
+infoLbl.Size=UDim2.new(0.96,0,0,20); infoLbl.Position=UDim2.new(0.02,0,0,156)
+infoLbl.BackgroundColor3=Color3.fromRGB(40,8,8); infoLbl.TextColor3=Color3.fromRGB(255,160,160)
+infoLbl.Font=Enum.Font.Fondamento; infoLbl.TextSize=10
+infoLbl.Text="Move All uses red joystick (bottom-left) · Y locked"
+infoLbl.BorderSizePixel=0; infoLbl.ZIndex=7; infoLbl.Parent=SwordPanel
+Instance.new("UICorner",infoLbl).CornerRadius=UDim.new(0,6)
+
+-- ─── All swords yaw/pitch ─────────────────────────────────────────────────────
+mkL(SwordPanel,"─── ALL SWORDS ───",182,12)
+local allYawDeg=0
+mkStepper(SwordPanel,"All Yaw (deg)",198,function() return allYawDeg end,
+    function() allYawDeg=(allYawDeg+15)%360; for _,sw in ipairs(swords) do if sw.enabled then sw.yaw=math.rad(allYawDeg) end end end,
+    function() allYawDeg=(allYawDeg-15+360)%360; for _,sw in ipairs(swords) do if sw.enabled then sw.yaw=math.rad(allYawDeg) end end end)
+local allPitchDeg=0
+mkStepper(SwordPanel,"All Pitch (deg)",244,function() return allPitchDeg end,
+    function() allPitchDeg=math.clamp(allPitchDeg+15,-80,80); for _,sw in ipairs(swords) do if sw.enabled then sw.pitch=math.rad(allPitchDeg) end end end,
+    function() allPitchDeg=math.clamp(allPitchDeg-15,-80,80); for _,sw in ipairs(swords) do if sw.enabled then sw.pitch=math.rad(allPitchDeg) end end end)
+
+-- ─── Individual sword panels (8 swords, compact) ─────────────────────────────
+local yBase=296; local perSwordH=50
+
+for i=1,MAX_SWORDS do
+    local sw=swords[i]; local yOff=yBase+(i-1)*perSwordH; local col=countColors8[i]
+
+    local hdr=Instance.new("Frame")
+    hdr.Size=UDim2.new(0.96,0,0,16); hdr.Position=UDim2.new(0.02,0,0,yOff)
+    hdr.BackgroundColor3=col; hdr.BorderSizePixel=0; hdr.ZIndex=7; hdr.Parent=SwordPanel
+    Instance.new("UICorner",hdr).CornerRadius=UDim.new(0,5)
+    local hLbl=Instance.new("TextLabel")
+    hLbl.Size=UDim2.new(1,0,1,0); hLbl.BackgroundTransparency=1
+    hLbl.Text=SWORD_LABELS[i].." Sword "..i.." — "..(BASE_LEFT_STUDS+(i-1)*SWORD_SPREAD).."st left"
+    hLbl.TextColor3=Color3.fromRGB(255,255,255); hLbl.Font=Enum.Font.Fondamento
+    hLbl.TextSize=11; hLbl.ZIndex=8; hLbl.Parent=hdr
+
+    local swYawDeg=0
+    local yDisp=mkB(SwordPanel,"Y:0°",yOff+20,0.18,0.02,Color3.fromRGB(30,30,30),Color3.fromRGB(255,200,200),9)
+    yDisp.Active=false
+    mkB(SwordPanel,"<",yOff+20,0.11,0.22,Color3.fromRGB(80,30,0),nil,11).MouseButton1Click:Connect(function()
+        swYawDeg=(swYawDeg-15+360)%360; sw.yaw=math.rad(swYawDeg)
+        yDisp.Text="Y:"..swYawDeg.."°"; playSound("12221967")
+    end)
+    mkB(SwordPanel,">",yOff+20,0.11,0.34,Color3.fromRGB(120,20,0),nil,11).MouseButton1Click:Connect(function()
+        swYawDeg=(swYawDeg+15)%360; sw.yaw=math.rad(swYawDeg)
+        yDisp.Text="Y:"..swYawDeg.."°"; playSound("12221967")
+    end)
+
+    local swPitchDeg=0
+    local pDisp=mkB(SwordPanel,"P:0°",yOff+20,0.18,0.48,Color3.fromRGB(30,30,30),Color3.fromRGB(255,200,200),9)
+    pDisp.Active=false
+    mkB(SwordPanel,"P-",yOff+20,0.1,0.68,Color3.fromRGB(80,30,0),nil,10).MouseButton1Click:Connect(function()
+        swPitchDeg=math.clamp(swPitchDeg-15,-80,80); sw.pitch=math.rad(swPitchDeg)
+        pDisp.Text="P:"..swPitchDeg.."°"; playSound("12221967")
+    end)
+    mkB(SwordPanel,"P+",yOff+20,0.1,0.79,Color3.fromRGB(120,20,0),nil,10).MouseButton1Click:Connect(function()
+        swPitchDeg=math.clamp(swPitchDeg+15,-80,80); sw.pitch=math.rad(swPitchDeg)
+        pDisp.Text="P:"..swPitchDeg.."°"; playSound("12221967")
+    end)
+    mkB(SwordPanel,"↩",yOff+20,0.08,0.90,Color3.fromRGB(0,70,140),nil,11).MouseButton1Click:Connect(function()
+        if humanoidRootPart then
+            sw.centerPos=sw.getFollowPos(); sw.anchor.Position=sw.centerPos; playSound("12221967")
+        end
+    end)
+end
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── SNAKE PANEL CONTENTS ─────────────────────────────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+mkL(SnakePanel,"Snake Mode",42,13)
+local SnakeDesc=Instance.new("TextLabel")
+SnakeDesc.Size=UDim2.new(0.96,0,0,54); SnakeDesc.Position=UDim2.new(0.02,0,0,64)
+SnakeDesc.BackgroundColor3=Color3.fromRGB(40,8,8); SnakeDesc.TextColor3=Color3.fromRGB(255,180,180)
+SnakeDesc.Font=Enum.Font.Fondamento; SnakeDesc.TextSize=11; SnakeDesc.TextWrapped=true
+SnakeDesc.Text="Every loose part chains behind one head with a REAL stud gap between each. Tap anywhere to send the head there, or grab the green dot and drag — no joystick."
+SnakeDesc.BorderSizePixel=0; SnakeDesc.ZIndex=7; SnakeDesc.Parent=SnakePanel
+Instance.new("UICorner",SnakeDesc).CornerRadius=UDim.new(0,6)
+
+mkStepper(SnakePanel,"Stud Gap (studs)",130,
+    function() return snakeStudGap end,
+    function() snakeStudGap=math.clamp(snakeStudGap+1,1,40) end,
+    function() snakeStudGap=math.clamp(snakeStudGap-1,1,40) end)
+
+local snakeRescanBtn=mkB(SnakePanel,"🔄  Rescan Parts",182,0.9,0.05,Color3.fromRGB(0,100,160))
+snakeRescanBtn.MouseButton1Click:Connect(function()
+    if currentMode~="Snake" then return end
+    local headPos=SnakeAnchor.Position
+    stopSnake()
+    SnakeAnchor.Position=headPos
+    startSnake()
+    SnakeAnchor.Position=headPos
+    playSound("12221967")
+end)
+
+local snakeStatus=Instance.new("TextLabel")
+snakeStatus.Size=UDim2.new(0.96,0,0,24); snakeStatus.Position=UDim2.new(0.02,0,0,218)
+snakeStatus.BackgroundColor3=Color3.fromRGB(20,20,20); snakeStatus.TextColor3=Color3.fromRGB(180,255,180)
+snakeStatus.Font=Enum.Font.Fondamento; snakeStatus.TextSize=12
+snakeStatus.Text="Chaining: 0 parts"
+snakeStatus.BorderSizePixel=0; snakeStatus.ZIndex=7; snakeStatus.Parent=SnakePanel
+Instance.new("UICorner",snakeStatus).CornerRadius=UDim.new(0,6)
+
+RunService.Heartbeat:Connect(function()
+    if currentMode=="Snake" then
+        snakeStatus.Text="Chaining: "..#SnakePool.." parts  ·  gap "..snakeStudGap.."st"
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── SHAPE PANEL CONTENTS ─────────────────────────────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+mkL(ShapePanel,"Shape Mode",42,13)
+local ShapeDesc=Instance.new("TextLabel")
+ShapeDesc.Size=UDim2.new(0.96,0,0,40); ShapeDesc.Position=UDim2.new(0.02,0,0,64)
+ShapeDesc.BackgroundColor3=Color3.fromRGB(40,8,8); ShapeDesc.TextColor3=Color3.fromRGB(255,180,180)
+ShapeDesc.Font=Enum.Font.Fondamento; ShapeDesc.TextSize=11; ShapeDesc.TextWrapped=true
+ShapeDesc.Text="Every loose part spreads across one big shape, sized to fit however many parts exist."
+ShapeDesc.BorderSizePixel=0; ShapeDesc.ZIndex=7; ShapeDesc.Parent=ShapePanel
+Instance.new("UICorner",ShapeDesc).CornerRadius=UDim.new(0,6)
+
+local shapeCycleBtn=mkB(ShapePanel,"🔷 Shape: Sphere",116,0.9,0.05,Color3.fromRGB(140,0,140))
+shapeCycleBtn.MouseButton1Click:Connect(function()
+    shapeIdx = shapeIdx % #SHAPES + 1
+    shapeCycleBtn.Text = "🔷 Shape: "..SHAPES[shapeIdx].name
+    playSound("12221967")
+end)
+
+mkStepper(ShapePanel,"Size (studs)",160,
+    function() return shapeSize end,
+    function() shapeSize=math.clamp(shapeSize+5,10,150) end,
+    function() shapeSize=math.clamp(shapeSize-5,10,150) end)
+
+local lockBtn=mkB(ShapePanel,"📍 Lock Position: OFF",212,0.9,0.05,Color3.fromRGB(0,100,160))
+lockBtn.MouseButton1Click:Connect(function()
+    shapeLocked = not shapeLocked
+    lockBtn.Text = shapeLocked and "📍 Lock Position: ON" or "📍 Lock Position: OFF"
+    lockBtn.BackgroundColor3 = shapeLocked and Color3.fromRGB(0,160,80) or Color3.fromRGB(0,100,160)
+    playSound("12221967")
+end)
+
+local recenterBtn=mkB(ShapePanel,"🎯 Recenter",254,0.9,0.05,Color3.fromRGB(160,80,0))
+recenterBtn.MouseButton1Click:Connect(function()
+    if humanoidRootPart then
+        local cf=humanoidRootPart.CFrame
+        ShapeAnchor.Position = cf.Position + cf.LookVector*20 + Vector3.new(0,15,0)
+        playSound("12221967")
+    end
+end)
+
+local shapeRescanBtn=mkB(ShapePanel,"🔄  Rescan Parts",296,0.9,0.05,Color3.fromRGB(0,100,160))
+shapeRescanBtn.MouseButton1Click:Connect(function()
+    if currentMode~="Shape" then return end
+    stopShape(); startShape(); playSound("12221967")
+end)
+
+local shapeStatus=Instance.new("TextLabel")
+shapeStatus.Size=UDim2.new(0.96,0,0,24); shapeStatus.Position=UDim2.new(0.02,0,0,332)
+shapeStatus.BackgroundColor3=Color3.fromRGB(20,20,20); shapeStatus.TextColor3=Color3.fromRGB(180,220,255)
+shapeStatus.Font=Enum.Font.Fondamento; shapeStatus.TextSize=12
+shapeStatus.Text="Forming: 0 parts"
+shapeStatus.BorderSizePixel=0; shapeStatus.ZIndex=7; shapeStatus.Parent=ShapePanel
+Instance.new("UICorner",shapeStatus).CornerRadius=UDim.new(0,6)
+
+RunService.Heartbeat:Connect(function()
+    if currentMode=="Shape" then
+        shapeStatus.Text="Forming: "..#ShapePool.." parts"
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════════════════════
+-- ─── PLACE PANEL CONTENTS ─────────────────────────────────────────────────────
+-- ═══════════════════════════════════════════════════════════════════════════════
+
+mkL(PlacePanel,"Place Mode",42,13)
+local PlaceDesc=Instance.new("TextLabel")
+PlaceDesc.Size=UDim2.new(0.96,0,0,40); PlaceDesc.Position=UDim2.new(0.02,0,0,64)
+PlaceDesc.BackgroundColor3=Color3.fromRGB(40,8,8); PlaceDesc.TextColor3=Color3.fromRGB(255,180,180)
+PlaceDesc.Font=Enum.Font.Fondamento; PlaceDesc.TextSize=11; PlaceDesc.TextWrapped=true
+PlaceDesc.Text="Tap anywhere in the world to drop a point — up to 8. They stay put. Drag a dot to move it, or Delete to free the slot."
+PlaceDesc.BorderSizePixel=0; PlaceDesc.ZIndex=7; PlaceDesc.Parent=PlacePanel
+Instance.new("UICorner",PlaceDesc).CornerRadius=UDim.new(0,6)
+
+local placeSlotRows={}
+for i=1,MAX_SWORDS do
+    local y=112+(i-1)*34
+    local row=Instance.new("Frame")
+    row.Size=UDim2.new(0.96,0,0,30); row.Position=UDim2.new(0.02,0,0,y)
+    row.BackgroundColor3=Color3.fromRGB(28,28,28); row.BorderSizePixel=0
+    row.ZIndex=7; row.Parent=PlacePanel
+    Instance.new("UICorner",row).CornerRadius=UDim.new(0,6)
+
+    local lbl=Instance.new("TextLabel")
+    lbl.Size=UDim2.new(0.62,0,1,0); lbl.Position=UDim2.new(0.04,0,0,0)
+    lbl.BackgroundTransparency=1; lbl.Font=Enum.Font.Fondamento; lbl.TextSize=10
+    lbl.TextColor3=Color3.fromRGB(255,200,200); lbl.TextXAlignment=Enum.TextXAlignment.Left
+    lbl.Text=SWORD_LABELS[i].." Empty — tap the world"
+    lbl.ZIndex=8; lbl.Parent=row
+
+    local delBtn=Instance.new("TextButton")
+    delBtn.Size=UDim2.new(0.3,0,0.78,0); delBtn.Position=UDim2.new(0.68,0,0.11,0)
+    delBtn.BackgroundColor3=Color3.fromRGB(140,0,0); delBtn.Text="✕ Delete"
+    delBtn.TextColor3=Color3.new(1,1,1); delBtn.Font=Enum.Font.Fondamento; delBtn.TextSize=10
+    delBtn.BorderSizePixel=0; delBtn.Visible=false; delBtn.ZIndex=8; delBtn.Parent=row
+    Instance.new("UICorner",delBtn).CornerRadius=UDim.new(0,5)
+    delBtn.MouseButton1Click:Connect(function() deletePlaceSlot(i) end)
+
+    placeSlotRows[i]={lbl=lbl, delBtn=delBtn}
+
+    local pd=Instance.new("Frame")
+    pd.Size=UDim2.new(0,26,0,26); pd.AnchorPoint=Vector2.new(0.5,0.5)
+    pd.BackgroundColor3=countColors8[i]; pd.BackgroundTransparency=0.1
+    pd.BorderSizePixel=0; pd.Visible=false; pd.ZIndex=10; pd.Parent=ScreenGui
+    Instance.new("UICorner",pd).CornerRadius=UDim.new(1,0)
+    local num=Instance.new("TextLabel")
+    num.Size=UDim2.new(1,0,1,0); num.BackgroundTransparency=1
+    num.Text=tostring(i); num.TextColor3=Color3.new(1,1,1)
+    num.Font=Enum.Font.GothamBold; num.TextSize=13; num.ZIndex=11; num.Parent=pd
+    placeDots[i]=pd
+end
+
+local placeStatus=Instance.new("TextLabel")
+placeStatus.Size=UDim2.new(0.96,0,0,24); placeStatus.Position=UDim2.new(0.02,0,0,112+MAX_SWORDS*34+6)
+placeStatus.BackgroundColor3=Color3.fromRGB(20,20,20); placeStatus.TextColor3=Color3.fromRGB(255,220,180)
+placeStatus.Font=Enum.Font.Fondamento; placeStatus.TextSize=12
+placeStatus.Text="0 / 8 placed"
+placeStatus.BorderSizePixel=0; placeStatus.ZIndex=7; placeStatus.Parent=PlacePanel
+Instance.new("UICorner",placeStatus).CornerRadius=UDim.new(0,6)
+
+updatePlaceDot=function(i)
+    local ps=placeSlots[i]
+    local row=placeSlotRows[i]
+    if not row then return end
+    if ps.enabled then
+        row.lbl.Text = SWORD_LABELS[i].." placed ("..math.floor(ps.centerPos.X)..", "
+            ..math.floor(ps.centerPos.Y)..", "..math.floor(ps.centerPos.Z)..")"
+        row.delBtn.Visible=true
+    else
+        row.lbl.Text = SWORD_LABELS[i].." Empty — tap the world"
+        row.delBtn.Visible=false
+    end
+    local placedCount=0
+    for _,p in ipairs(placeSlots) do if p.enabled then placedCount=placedCount+1 end end
+    placeStatus.Text=placedCount.." / 8 placed"
+end
+
+-- ─── Mode button wiring + UI toggle ──────────────────────────────────────────
+setUIMode=function(m)
+    SwordPanel.Visible = (m=="Sword")
+    SnakePanel.Visible = (m=="Snake")
+    ShapePanel.Visible = (m=="Shape")
+    PlacePanel.Visible = (m=="Place")
+    modeBtnSword.BackgroundColor3 = (m=="Sword") and ACTIVE_COL or INACTIVE_COL
+    modeBtnSnake.BackgroundColor3 = (m=="Snake") and ACTIVE_COL or INACTIVE_COL
+    modeBtnShape.BackgroundColor3 = (m=="Shape") and ACTIVE_COL or INACTIVE_COL
+    modeBtnPlace.BackgroundColor3 = (m=="Place") and ACTIVE_COL or INACTIVE_COL
+end
+setUIMode("Sword")
+for i=1,MAX_SWORDS do updatePlaceDot(i) end
+
+modeBtnSword.MouseButton1Click:Connect(function() if currentMode~="Sword" then enterMode("Sword") end end)
+modeBtnSnake.MouseButton1Click:Connect(function() if currentMode~="Snake" then enterMode("Snake") end end)
+modeBtnShape.MouseButton1Click:Connect(function() if currentMode~="Shape" then enterMode("Shape") end end)
+modeBtnPlace.MouseButton1Click:Connect(function() if currentMode~="Place" then enterMode("Place") end end)
+
+local Wm=Instance.new("TextLabel"); Wm.Size=UDim2.new(1,0,0,14)
+Wm.Position=UDim2.new(0,0,1,-16)
+Wm.Text="Devil's Blade — Sword / Snake / Shape / Place — DieStupidNinja by Zeus!"
+Wm.TextColor3=Color3.fromRGB(180,80,80); Wm.BackgroundTransparency=1
+Wm.Font=Enum.Font.Fondamento; Wm.TextSize=9; Wm.BorderSizePixel=0
+Wm.ZIndex=7; Wm.Parent=MainFrame
+
+-- ─── Rotation joystick (bottom-right, rotate all swords) — Sword mode only ───
+local SP=Instance.new("Frame")
+SP.Size=UDim2.new(0,100,0,100); SP.Position=UDim2.new(1,-120,1,-120)
+SP.BackgroundColor3=Color3.fromRGB(80,20,20); SP.BackgroundTransparency=0.55
+SP.BorderSizePixel=0; SP.ZIndex=10; SP.Parent=ScreenGui
+Instance.new("UICorner",SP).CornerRadius=UDim.new(1,0)
+local SK=Instance.new("Frame"); SK.Size=UDim2.new(0,34,0,34)
+SK.Position=UDim2.new(0.5,-17,0.5,-17)
+SK.BackgroundColor3=Color3.fromRGB(220,40,40); SK.BackgroundTransparency=0.15
+SK.BorderSizePixel=0; SK.ZIndex=11; SK.Parent=SP
+Instance.new("UICorner",SK).CornerRadius=UDim.new(1,0)
+local SL=Instance.new("TextLabel"); SL.Size=UDim2.new(1,0,0,13)
+SL.Position=UDim2.new(0,0,1,3); SL.Text="rotate all"
+SL.TextColor3=Color3.fromRGB(255,160,160); SL.BackgroundTransparency=1
+SL.Font=Enum.Font.Fondamento; SL.TextSize=9; SL.ZIndex=11; SL.Parent=SP
+
+local sjActive=false; local sjTouch=nil
+local sjOrigin=Vector2.new(); local sjDelta=Vector2.new()
+local function ck(d,m) local mg=d.Magnitude; return mg>m and (d/mg*m) or d end
+
+SP.InputBegan:Connect(function(inp)
+    if currentMode~="Sword" then return end
+    if (inp.UserInputType==Enum.UserInputType.Touch
+    or inp.UserInputType==Enum.UserInputType.MouseButton1) and not sjActive then
+        sjActive=true; sjTouch=inp
+        sjOrigin=Vector2.new(inp.Position.X,inp.Position.Y)
+    end
+end)
+UserInputService.InputChanged:Connect(function(inp)
+    if sjActive and inp==sjTouch then
+        local d=Vector2.new(inp.Position.X,inp.Position.Y)-sjOrigin
+        local c=ck(d,42); sjDelta=c; SK.Position=UDim2.new(0.5,c.X-17,0.5,c.Y-17)
+    end
+end)
+UserInputService.InputEnded:Connect(function(inp)
+    if inp==sjTouch then
+        sjActive=false; sjTouch=nil; sjDelta=Vector2.new()
+        SK.Position=UDim2.new(0.5,-17,0.5,-17)
+    end
+end)
+RunService.Heartbeat:Connect(function()
+    if currentMode~="Sword" then return end
+    if not sjActive then return end
+    for _,sw in ipairs(swords) do
+        if sw.enabled then
+            sw.yaw=sw.yaw+sjDelta.X*0.022
+            sw.pitch=math.clamp(sw.pitch+sjDelta.Y*0.022,-math.pi*0.88,math.pi*0.88)
+        end
+    end
+    allYawDeg=math.floor(math.deg(swords[1].yaw)%360+0.5)
+    allPitchDeg=math.floor(math.deg(swords[1].pitch)+0.5)
+end)
+
+-- ─── Move-All joystick (bottom-left, red/green) — Sword mode only ────────────
+local MA=Instance.new("Frame")
+MA.Size=UDim2.new(0,100,0,100); MA.Position=UDim2.new(0,20,1,-120)
+MA.BackgroundColor3=Color3.fromRGB(0,80,40); MA.BackgroundTransparency=0.55
+MA.BorderSizePixel=0; MA.ZIndex=10; MA.Parent=ScreenGui
+Instance.new("UICorner",MA).CornerRadius=UDim.new(1,0)
+local MAK=Instance.new("Frame"); MAK.Size=UDim2.new(0,34,0,34)
+MAK.Position=UDim2.new(0.5,-17,0.5,-17)
+MAK.BackgroundColor3=Color3.fromRGB(40,200,100); MAK.BackgroundTransparency=0.15
+MAK.BorderSizePixel=0; MAK.ZIndex=11; MAK.Parent=MA
+Instance.new("UICorner",MAK).CornerRadius=UDim.new(1,0)
+local MAL=Instance.new("TextLabel"); MAL.Size=UDim2.new(1,0,0,13)
+MAL.Position=UDim2.new(0,0,1,3); MAL.Text="move all  ●  OFF"
+MAL.TextColor3=Color3.fromRGB(140,255,180); MAL.BackgroundTransparency=1
+MAL.Font=Enum.Font.Fondamento; MAL.TextSize=9; MAL.ZIndex=11; MAL.Parent=MA
+
+RunService.Heartbeat:Connect(function()
+    MA.Visible = (currentMode=="Sword")
+    SP.Visible = (currentMode=="Sword")
+    if currentMode~="Sword" then return end
+    MAL.Text=moveAllEnabled and "move all  ●  ON" or "move all  ●  OFF"
+    MAL.TextColor3=moveAllEnabled and Color3.fromRGB(80,255,140) or Color3.fromRGB(140,200,160)
+    MA.BackgroundTransparency=moveAllEnabled and 0.35 or 0.70
+end)
+
+MA.InputBegan:Connect(function(inp)
+    if currentMode~="Sword" then return end
+    if not moveAllEnabled then return end
+    if (inp.UserInputType==Enum.UserInputType.Touch
+    or inp.UserInputType==Enum.UserInputType.MouseButton1) and not moveAllActive then
+        moveAllActive=true; moveAllTouch=inp
+        moveAllOrigin=Vector2.new(inp.Position.X,inp.Position.Y)
+        for i,sw in ipairs(swords) do
+            if sw.enabled then moveAllLockedY[i]=sw.centerPos.Y end
+        end
+    end
+end)
+UserInputService.InputChanged:Connect(function(inp)
+    if moveAllActive and inp==moveAllTouch then
+        local d=Vector2.new(inp.Position.X,inp.Position.Y)-moveAllOrigin
+        local c=ck(d,42); moveAllDelta=c
+        MAK.Position=UDim2.new(0.5,c.X-17,0.5,c.Y-17)
+    end
+end)
+UserInputService.InputEnded:Connect(function(inp)
+    if inp==moveAllTouch then
+        moveAllActive=false; moveAllTouch=nil; moveAllDelta=Vector2.new()
+        MAK.Position=UDim2.new(0.5,-17,0.5,-17)
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(nc)
+    character=nc; humanoidRootPart=nc:WaitForChild("HumanoidRootPart")
+    humanoid=nc:WaitForChild("Humanoid")
+end)
+
+pcall(function()
+    local uid=Players:GetUserIdFromNameAsync("DieStupidNinja")
+    local img=Players:GetUserThumbnailAsync(uid,
+        Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size420x420)
+    StarterGui:SetCore("SendNotification",{
+        Title="Devil's Blade — Sword / Snake / Shape / Place",
+        Text="Tap ⚔ 🐍 🔷 📍 in the title bar to switch modes",
+        Icon=img, Duration=5})
+end)
